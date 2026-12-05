@@ -1,0 +1,56 @@
+{
+  "expo": {
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#070B14",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "package": "ai.whaleradar.app",
+      "predictiveBackGestureEnabled": false,
+      "allowBackup": false,
+      "blockedPermissions": [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.VIBRATE"
+      ]
+    },
+    "icon": "./assets/icon.png",
+    "ios": {
+      "bundleIdentifier": "ai.whaleradar.app",
+      "supportsTablet": true
+    },
+    "name": "Whale Radar AI",
+    "orientation": "portrait",
+    "plugins": [
+      "expo-secure-store",
+      "react-native-quick-crypto",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 220,
+          "resizeMode": "contain",
+          "backgroundColor": "#070B14"
+        }
+      ],
+      "./plugins/withAndroidHardening.js"
+    ],
+    "scheme": "whaleradar",
+    "slug": "whale-radar-ai",
+    "userInterfaceStyle": "dark",
+    "version": "1.0.0",
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "bundler": "metro"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "c8f0dbda-a943-409c-ac07-b0d6ebc44abf"
+      }
+    },
+    "owner": "dedi09s-team"
+  }
+}

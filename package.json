@@ -1,0 +1,40 @@
+{
+  "name": "whale-radar-ai",
+  "version": "1.0.0",
+  "main": "index.ts",
+  "dependencies": {
+    "@expo/metro-runtime": "~58.0.18",
+    "@react-native-async-storage/async-storage": "2.2.0",
+    "@solana-mobile/mobile-wallet-adapter-protocol": "^3.0.2",
+    "expo": "~58.1.1",
+    "expo-secure-store": "~58.0.3",
+    "expo-splash-screen": "~58.0.15",
+    "expo-status-bar": "~58.0.5",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-native": "0.88.1",
+    "react-native-nitro-modules": "^0.37.2",
+    "react-native-quick-base64": "^3.0.3",
+    "react-native-quick-crypto": "^1.1.10",
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-web": "^0.21.4"
+  },
+  "devDependencies": {
+    "@types/react": "~19.3.0",
+    "typescript": "~6.0.3"
+  },
+  "scripts": {
+    "start": "expo start",
+    "android": "expo run:android",
+    "ios": "expo run:ios",
+    "web": "expo start --web",
+    "typecheck": "tsc --noEmit",
+    "test": "tsc src/analytics/scoring.ts src/api/client.ts src/solana/rpc.ts src/utils/format.ts --ignoreConfig --outDir .test-build --module nodenext --target es2022 --moduleResolution nodenext --skipLibCheck && node --test tests/unit.test.mjs tests/scoring.test.mjs",
+    "smoke": "node scripts/smoke.mjs",
+    "export:android": "expo export --platform android",
+    "export:web": "expo export --platform web",
+    "screenshots": "node scripts/screenshots.mjs"
+  },
+  "private": true,
+  "description": "Whale Radar AI \u2014 Solana whale tracker, gem scanner and AI analyst powered by CoinGecko data. Superteam x CoinGecko Long Tail Hackathon 2026."
+}
