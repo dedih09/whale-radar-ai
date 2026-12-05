@@ -75,3 +75,28 @@ Verify token contract addresses before trading; new pools are high risk.
 See [AUDIT.md](AUDIT.md) for the 2026-12-05 technical audit: per-question
 verdicts, bugs fixed, verification results, APK status, and web-preview
 screenshots in [docs/screenshots](docs/screenshots).
+
+## Install the APK
+
+Latest preview APK (Android, package `ai.whaleradar.app`):
+https://expo.dev/accounts/dedi09s-team/projects/whale-radar-ai/builds/1b22b204-7c29-4529-acd5-5fca09d589c0
+
+## How Coingecko API is used
+
+CoinGecko is the core data source. Markets (`/coins/markets?category=solana-ecosystem`)
+power Radar; the unified onchain API (trending/new Solana pools, pool trades) powers
+Gem Scanner, the Whale Tracker feed, and the Accumulation Radar ranking. Pool reserve,
+volume windows, price-change windows, buy/sell splits, FDV/mcap, and pool age feed the
+transparent on-device scoring engine. With a user-supplied Analyst key the app calls
+`pro-api.coingecko.com`; keyless it falls back to GeckoTerminal direct (CoinGecko's
+onchain product), source-labeled in the UI. No API key is bundled in the APK or repo:
+users paste their own key in Wallet / Settings, stored on-device with expo-secure-store.
+Data shown in the app is attributed to CoinGecko in the source line on each screen.
+
+## How Solana Mobile is used
+
+Native Android app (Expo / React Native) built for Solana Seeker. Wallet connect uses
+Mobile Wallet Adapter read-only `authorize()` on `solana:mainnet` — address only, never
+signing or transactions. Watched-wallet history and holdings come from Solana JSON-RPC
+(configurable endpoint). Verified on device 2026-12-05: APK installed, MWA connect
+working, Radar live with CoinGecko Analyst data.
