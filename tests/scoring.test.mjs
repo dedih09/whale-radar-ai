@@ -136,6 +136,62 @@ test('accumulation falls back to pool identity when trades carry no mint', () =>
   assert.ok(sig.every((s) => s.mint === null));
 });
 
+test('accumulation radar: repeat buyer outranks one-off buyer with same net', () => {
+  const now = Date.parse('2026-12-05T03:00:00Z');
+  const ts = new Date(now - 5 * 60e3).toISOString();
+  const sig = accumulationSignals([
+    // One-off whale: single $30K buy.
+    trade({ txHash: 'a', wallet: 'OneOff', baseAddress: 'MintX', volumeUsd: 30_000, blockTimestamp: ts }),
+    // Repeat accumulator: six $5K buys, same $30K net.
+    ...Array.from({ length: 6 }, (_, i) =>
+      trade({ txHash: `r${i}`, wallet: 'Repeat', baseAddress: 'MintX', volumeUsd: 5_000, blockTimestamp: ts })),
+  ], 1000, now);
+  assert.equal(sig.length, 2);
+  assert.equal(sig[0].wallet, 'Repeat');
+  assert.ok(sig[0].score > sig[1].score, `${sig[0].score} > ${sig[1].score}`);
+  assert.equal(sig[0].buyCount, 6);
+  assert.equal(sig[0].sellCount, 0);
+  assert.equal(sig[0].direction, 'accumulating');
+  assert.ok(Math.abs(sig[0].shareOfScannedVolumePct - 50) < 0.01);
+  assert.ok(Math.abs(sig[0].recencyMinutes - 5) < 0.01);
+  assert.match(sig[0].why, /Net bought \$30\.00K of TEST across 6 buys vs 0 sells/);
+  assert.match(sig[0].why, /50\.0% of scanned volume/);
+  assert.match(sig[0].why, /not a price prediction/);
+  assert.ok(sig[0].factors.every((f) => Number.isFinite(f.points)));
+});
+
+test('accumulation radar: distributing ranked after accumulating, ratio and stale recency', () => {
+  const now = Date.parse('2026-12-05T03:00:00Z');
+  const fresh = new Date(now - 10 * 60e3).toISOString();
+  const stale = new Date(now - 30 * 3600e3).toISOString();
+  const sig = accumulationSignals([
+    trade({ txHash: 'a', wallet: 'Seller', baseAddress: 'MintX', kind: 'sell', volumeUsd: 20_000, blockTimestamp: stale }),
+    trade({ txHash: 'b', wallet: 'Seller', baseAddress: 'MintX', kind: 'sell', volumeUsd: 20_000, blockTimestamp: stale }),
+    trade({ txHash: 'c', wallet: 'Seller', baseAddress: 'MintX', kind: 'buy', volumeUsd: 5_000, blockTimestamp: stale }),
+    trade({ txHash: 'd', wallet: 'Buyer', baseAddress: 'MintX', kind: 'buy', volumeUsd: 8_000, blockTimestamp: fresh }),
+  ], 1000, now);
+  assert.equal(sig[0].wallet, 'Buyer');
+  const seller = sig.find((s) => s.wallet === 'Seller');
+  assert.equal(seller.direction, 'distributing');
+  assert.equal(seller.netUsd, -35_000);
+  assert.equal(seller.buySellRatio, 0.5);
+  assert.ok(seller.recencyMinutes > 24 * 60);
+  assert.equal(seller.factors.find((f) => f.label === 'Recency').points, 0);
+  assert.match(seller.why, /Net sold \$35\.00K/);
+});
+
+test('accumulation radar: unknown timestamp and non-trade kinds handled', () => {
+  const sig = accumulationSignals([
+    trade({ txHash: 'a', wallet: 'W1', baseAddress: 'MintX', volumeUsd: 5_000, blockTimestamp: 'not-a-date' }),
+    trade({ txHash: 'b', wallet: 'W1', baseAddress: 'MintX', kind: 'transfer', volumeUsd: 99_000 }),
+  ], 1000, Date.parse('2026-12-05T03:00:00Z'));
+  assert.equal(sig.length, 1);
+  assert.equal(sig[0].netUsd, 5_000);
+  assert.equal(sig[0].recencyMinutes, null);
+  assert.match(sig[0].why, /last trade time unknown/);
+  assert.ok(Number.isFinite(sig[0].score) && sig[0].score >= 0 && sig[0].score <= 100);
+});
+
 test('NaN / Infinity guards in scoring', () => {
   const bad = analyzePool(pool({
     reserveUsd: NaN, fdvUsd: Infinity, marketCapUsd: -Infinity,

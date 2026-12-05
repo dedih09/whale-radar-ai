@@ -135,26 +135,30 @@ export default function Whales() {
       ) : null}
       {linkError ? <Text style={{ color: C.red, fontSize: 12, marginTop: 8 }}>{linkError}</Text> : null}
 
-      <SectionTitle title="Accumulation signals*" sub="*Estimated analytics: net buy/sell USD per wallet and token mint across scanned pool trades." />
+      <SectionTitle
+        title="Accumulation Radar*"
+        sub="*Estimated analytics, ranked by pattern score (net size, repeat buys, buy/sell count ratio, share of scanned volume, recency). A pattern in scanned trades — not a price prediction."
+      />
       {signals.length === 0 && !whaleFeed.loading ? (
         <EmptyState message={`No wallet netted ≥ ${fmtUsd(threshold)} in scanned trades. Lower the threshold or pull to refresh.`} />
       ) : null}
-      {signals.map((s) => (
+      {signals.map((s, i) => (
         <Card key={`${s.wallet}|${s.mint ?? s.poolAddress}|${s.baseSymbol}`}>
           <View style={styles.row}>
             <View style={{ flex: 1 }}>
-              <Text style={styles.mono}>{shortAddr(s.wallet, 6)}</Text>
+              <Text style={styles.mono}>#{i + 1} · {shortAddr(s.wallet, 6)}</Text>
               <Text style={styles.sub}>
                 {s.baseSymbol}
                 {s.mint ? ` · mint ${shortAddr(s.mint, 6)}` : s.poolAddress ? ` · pool ${shortAddr(s.poolAddress, 6)}` : ''}
-                {' '}· {s.trades} trades · buys {fmtUsd(s.buyUsd)} / sells {fmtUsd(s.sellUsd)}
+                {' '}· {s.buyCount} buys / {s.sellCount} sells · {s.shareOfScannedVolumePct.toFixed(1)}% of scanned volume
               </Text>
             </View>
             <Badge
-              label={`${s.netUsd >= 0 ? 'ACCUMULATING +' : 'DISTRIBUTING '}${fmtUsd(s.netUsd)}`}
-              color={s.netUsd >= 0 ? C.green : C.red}
+              label={`${s.direction === 'accumulating' ? 'ACCUMULATING +' : 'DISTRIBUTING '}${fmtUsd(s.netUsd)} · ${s.score}/100`}
+              color={s.direction === 'accumulating' ? C.green : C.red}
             />
           </View>
+          <Text style={[styles.sub, { marginTop: 6 }]}>{s.why}</Text>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={`Watch wallet ${shortAddr(s.wallet, 6)}`}

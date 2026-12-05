@@ -271,6 +271,28 @@ export interface AccumulationSignal {
   sellUsd: number;
   netUsd: number;
   trades: number;
+  buyCount: number;
+  sellCount: number;
+  /** Buy trades / sell trades, capped at 99 so it stays finite with zero sells. */
+  buySellRatio: number;
+  /** This wallet+token gross USD as a percent of all scanned trade volume. */
+  shareOfScannedVolumePct: number;
+  /** Minutes since this wallet+token's most recent scanned trade; null if unknown. */
+  recencyMinutes: number | null;
+  direction: 'accumulating' | 'distributing';
+  /**
+   * Accumulation Radar score 0..100: pattern strength in its direction.
+   * Weights: net USD magnitude 35 (log $100→$250K), repeat dominant-side
+   * trades 20 (1 trade = 0, 6+ saturates), dominant-side count share 20,
+   * share of scanned volume 15 (10% saturates), recency 10 (≤15m full,
+   * decaying to 0 at 24h; unknown timestamp scores 0).
+   * Estimated analytics only — a pattern in scanned trades, never a
+   * prediction that price will rise.
+   */
+  score: number;
+  factors: ScoreFactor[];
+  /** Plain-language explanation with the actual numbers behind the score. */
+  why: string;
 }
 
 // Current PoolTrade (src/types.ts) carries no mint. Read it defensively so
@@ -290,14 +312,48 @@ const tradeMint = (t: TradeWithMint): string | null => {
   return null;
 };
 
-/** Group real pool trades by wallet+token mint (pool fallback); net buying = estimated accumulation. */
-export function accumulationSignals(trades: PoolTrade[], minNetUsd: number): AccumulationSignal[] {
+interface AccumulationAccumulator {
+  wallet: string;
+  baseSymbol: string;
+  mint: string | null;
+  poolAddress: string;
+  buyUsd: number;
+  sellUsd: number;
+  trades: number;
+  buyCount: number;
+  sellCount: number;
+  lastTradeMs: number | null;
+}
+
+const recencyText = (minutes: number | null): string => {
+  if (minutes == null) return 'last trade time unknown';
+  if (minutes < 1) return 'last trade under a minute ago';
+  if (minutes < 60) return `last trade ${Math.round(minutes)}m ago`;
+  if (minutes < 24 * 60) return `last trade ${(minutes / 60).toFixed(1)}h ago`;
+  return `last trade ${(minutes / (24 * 60)).toFixed(1)}d ago`;
+};
+
+/**
+ * Accumulation Radar: group real pool trades by wallet+token mint (pool
+ * fallback) and rank the accumulation/distribution pattern per signal.
+ * Only trades already fetched are used; the score and `why` text are
+ * estimated analytics over that scanned sample, not a price prediction.
+ */
+export function accumulationSignals(
+  trades: PoolTrade[],
+  minNetUsd: number,
+  now = Date.now(),
+): AccumulationSignal[] {
   const minNet = nonNeg(minNetUsd);
-  const map = new Map<string, AccumulationSignal>();
+  const nowMs = Number.isFinite(now) ? now : Date.now();
+  const map = new Map<string, AccumulationAccumulator>();
+  let scannedVolumeUsd = 0;
   for (const raw of trades ?? []) {
     const t = raw as TradeWithMint;
     if (!t || typeof t.wallet !== 'string' || !t.wallet) continue;
+    if (t.kind !== 'buy' && t.kind !== 'sell') continue;
     const volumeUsd = nonNeg(t.volumeUsd);
+    scannedVolumeUsd += volumeUsd;
     const mint = tradeMint(t);
     const poolAddress = typeof t.poolAddress === 'string' ? t.poolAddress : '';
     const baseSymbol = typeof t.baseSymbol === 'string' && t.baseSymbol ? t.baseSymbol : '?';
@@ -307,17 +363,67 @@ export function accumulationSignals(trades: PoolTrade[], minNetUsd: number): Acc
     const key = `${t.wallet}|${tokenKey}`;
     const cur = map.get(key) ?? {
       wallet: t.wallet, baseSymbol, mint, poolAddress,
-      buyUsd: 0, sellUsd: 0, netUsd: 0, trades: 0,
+      buyUsd: 0, sellUsd: 0, trades: 0, buyCount: 0, sellCount: 0, lastTradeMs: null,
     };
-    if (t.kind === 'buy') cur.buyUsd += volumeUsd;
-    else if (t.kind === 'sell') cur.sellUsd += volumeUsd;
+    if (t.kind === 'buy') { cur.buyUsd += volumeUsd; cur.buyCount++; }
+    else { cur.sellUsd += volumeUsd; cur.sellCount++; }
     cur.trades++;
-    cur.netUsd = cur.buyUsd - cur.sellUsd;
+    const ts = typeof t.blockTimestamp === 'string' ? Date.parse(t.blockTimestamp) : NaN;
+    if (Number.isFinite(ts)) {
+      cur.lastTradeMs = cur.lastTradeMs == null ? ts : Math.max(cur.lastTradeMs, ts);
+    }
     map.set(key, cur);
   }
-  return [...map.values()]
-    .filter((s) => Number.isFinite(s.netUsd) && Math.abs(s.netUsd) >= minNet)
-    .sort((a, b) => Math.abs(finite(b.netUsd)) - Math.abs(finite(a.netUsd)));
+
+  const signals: AccumulationSignal[] = [];
+  for (const a of map.values()) {
+    const netUsd = a.buyUsd - a.sellUsd;
+    if (!Number.isFinite(netUsd) || Math.abs(netUsd) < minNet) continue;
+    const direction: AccumulationSignal['direction'] = netUsd >= 0 ? 'accumulating' : 'distributing';
+    const grossUsd = a.buyUsd + a.sellUsd;
+    const sharePct = scannedVolumeUsd > 0 ? (grossUsd / scannedVolumeUsd) * 100 : 0;
+    const recencyMinutes = a.lastTradeMs == null
+      ? null
+      : Math.max(0, (nowMs - a.lastTradeMs) / 60_000);
+    const dominantCount = direction === 'accumulating' ? a.buyCount : a.sellCount;
+    const dominantShare = a.trades > 0 ? dominantCount / a.trades : 0;
+
+    const netPoints = (logScale(Math.abs(netUsd), 100, 250_000) / 100) * 35;
+    const repeatPoints = clamp(((dominantCount - 1) / 5) * 100) * 0.2;
+    const ratioPoints = clamp((dominantShare - 0.5) * 200) * 0.2;
+    const sharePoints = clamp((sharePct / 10) * 100) * 0.15;
+    const recencyPoints = recencyMinutes == null
+      ? 0
+      : clamp(100 - (Math.log10(Math.max(recencyMinutes, 15) / 15) / Math.log10((24 * 60) / 15)) * 100) * 0.1;
+    const factors: ScoreFactor[] = [
+      { label: 'Net size', points: Math.round(netPoints), detail: `Net ${direction === 'accumulating' ? 'bought' : 'sold'} ${fmtUsd(Math.abs(netUsd))} (log scale $100→$250K, weight 35)` },
+      { label: 'Repeat trades', points: Math.round(repeatPoints), detail: `${dominantCount} ${direction === 'accumulating' ? 'buy' : 'sell'} trades (1 = 0 pts, 6+ saturates, weight 20)` },
+      { label: 'Count ratio', points: Math.round(ratioPoints), detail: `${a.buyCount} buys / ${a.sellCount} sells (dominant side ${(dominantShare * 100).toFixed(0)}% of trades, weight 20)` },
+      { label: 'Volume share', points: Math.round(sharePoints), detail: `${sharePct.toFixed(1)}% of scanned volume ${fmtUsd(scannedVolumeUsd)} (10% saturates, weight 15)` },
+      { label: 'Recency', points: Math.round(recencyPoints), detail: `${recencyText(recencyMinutes)} (full ≤15m, decays to 0 at 24h, weight 10)` },
+    ];
+    const score = Math.round(clamp(netPoints + repeatPoints + ratioPoints + sharePoints + recencyPoints));
+    const why =
+      `Net ${direction === 'accumulating' ? 'bought' : 'sold'} ${fmtUsd(Math.abs(netUsd))} of ${a.baseSymbol} ` +
+      `across ${a.buyCount} buy${a.buyCount === 1 ? '' : 's'} vs ${a.sellCount} sell${a.sellCount === 1 ? '' : 's'} ` +
+      `(buys ${fmtUsd(a.buyUsd)}, sells ${fmtUsd(a.sellUsd)}), ` +
+      `${sharePct.toFixed(1)}% of scanned volume, ${recencyText(recencyMinutes)}. ` +
+      'Estimated analytics from scanned pool trades — a pattern, not a price prediction.';
+    signals.push({
+      wallet: a.wallet, baseSymbol: a.baseSymbol, mint: a.mint, poolAddress: a.poolAddress,
+      buyUsd: a.buyUsd, sellUsd: a.sellUsd, netUsd, trades: a.trades,
+      buyCount: a.buyCount, sellCount: a.sellCount,
+      buySellRatio: Math.min(99, a.buyCount / Math.max(1, a.sellCount)),
+      shareOfScannedVolumePct: sharePct,
+      recencyMinutes, direction, score, factors, why,
+    });
+  }
+  // Accumulators first (the radar's question), each group ranked by score,
+  // net size as tiebreak.
+  return signals.sort((x, y) =>
+    (x.direction === y.direction ? 0 : x.direction === 'accumulating' ? -1 : 1) ||
+    y.score - x.score ||
+    Math.abs(y.netUsd) - Math.abs(x.netUsd));
 }
 
 export function unusualFlags(pool: Pool, now = Date.now()): string[] {
